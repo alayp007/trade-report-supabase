@@ -1,4 +1,5 @@
 import { createWebhook } from "./webhook.mjs";
+import { createExtractor } from "./extract.mjs";
 
 function required(name: string): string {
   const value = Deno.env.get(name);
@@ -8,11 +9,15 @@ function required(name: string): string {
 
 const databaseUrl = required("SUPABASE_URL");
 const serviceKey = required("SUPABASE_SERVICE_ROLE_KEY");
+const openaiKey = Deno.env.get("OPENAI_API_KEY");
 
 Deno.serve(createWebhook({
   appSecret: required("WHATSAPP_APP_SECRET"),
   verifyToken: required("WHATSAPP_VERIFY_TOKEN"),
   phoneNumberId: required("WHATSAPP_PHONE_NUMBER_ID"),
+  extract: openaiKey
+    ? createExtractor({ apiKey: openaiKey, model: Deno.env.get("OPENAI_TRADE_REPORT_MODEL") || "gpt-4.1-mini" })
+    : undefined,
   async record(report: Record<string, string | number | null>) {
     const response = await fetch(`${databaseUrl}/rest/v1/rpc/record_whatsapp_trade_report`, {
       method: "POST",

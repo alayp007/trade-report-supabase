@@ -15,6 +15,9 @@ drop function if exists public.record_whatsapp_trade_report(
 drop function if exists public.record_whatsapp_trade_report(
   text, text, text, timestamptz, numeric
 );
+drop function if exists public.record_whatsapp_trade_report(
+  text, text, text, timestamptz, numeric, integer
+);
 
 create or replace function public.record_whatsapp_trade_report(
   p_sender text,
@@ -22,7 +25,8 @@ create or replace function public.record_whatsapp_trade_report(
   p_phase text,
   p_sent_at timestamptz,
   p_balance numeric,
-  p_trade_count integer
+  p_trade_count integer,
+  p_realised_profit numeric
 ) returns text
 language plpgsql
 security invoker
@@ -64,10 +68,10 @@ begin
 
   insert into public.balance_records (
     phase_id, trading_date, submitted_at, closing_balance, trade_count,
-    submitted_by_trader_id, source, source_message_id
+    realised_profit, submitted_by_trader_id, source, source_message_id
   ) values (
     v_phase, v_date, p_sent_at, p_balance, p_trade_count,
-    v_trader, 'whatsapp', p_message_id
+    p_realised_profit, v_trader, 'whatsapp', p_message_id
   )
   on conflict (source, source_message_id) where source_message_id is not null
   do nothing returning id into v_record;
@@ -80,10 +84,29 @@ end;
 $$;
 
 revoke all on function public.record_whatsapp_trade_report(
-  text, text, text, timestamptz, numeric, integer
+  text, text, text, timestamptz, numeric, integer, numeric
 ) from public, anon, authenticated;
 grant execute on function public.record_whatsapp_trade_report(
-  text, text, text, timestamptz, numeric, integer
+  text, text, text, timestamptz, numeric, integer, numeric
 ) to service_role;
+
+create or replace view public.daily_balance_changes
+with (security_invoker = true) as
+with reports as (
+  select b.phase_id, b.trading_date, b.closing_balance, b.trade_count,
+         b.realised_profit, p.starting_balance,
+         lag(b.trading_date) over phase_dates as previous_report_date,
+         lag(b.closing_balance) over phase_dates as previous_closing_balance
+  from public.latest_daily_balances b
+  join public.phases p on p.id = b.phase_id
+  window phase_dates as (partition by b.phase_id order by b.trading_date)
+)
+select phase_id, trading_date, closing_balance, trade_count, realised_profit,
+       previous_report_date, previous_closing_balance,
+       closing_balance - coalesce(previous_closing_balance, starting_balance) as balance_change
+from reports;
+
+revoke all on public.daily_balance_changes from public, anon;
+grant select on public.daily_balance_changes to authenticated, service_role;
 
 commit;
